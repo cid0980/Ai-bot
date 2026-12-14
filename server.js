@@ -421,7 +421,7 @@ wss.on('connection', (ws, req) => {
       return;
     }
     if (m.type === 'msg' && typeof m.iv === 'string' && typeof m.ct === 'string') {
-      const kind = (m.kind === 'img' || m.kind === 'audio' || m.kind === 'video') ? m.kind : null;
+      const kind = (m.kind === 'img' || m.kind === 'audio' || m.kind === 'video' || m.kind === 'pdf') ? m.kind : null;
       if (m.ct.length > (kind ? 37000000 : 20000)) return;
       // Client-generated id (lets the sender render + edit instantly).
       const id = (typeof m.id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(m.id)) ? m.id : crypto.randomUUID();

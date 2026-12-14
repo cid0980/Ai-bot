@@ -431,8 +431,9 @@ async function renderMessage(m, who, predecoded) {
     const p = predecoded === undefined ? await decryptPayload(m.iv, m.ct) : predecoded;
     if (!p) throw new Error('decrypt failed');
     maybeDayDivider(m.ts);
-    if (p.kind === 'img' || p.kind === 'audio' || p.kind === 'video') {
-      const rec = { text: p.kind === 'img' ? 'Photo' : p.kind === 'video' ? 'Video' : 'Voice note', kind: p.kind, mime: p.mime,
+    if (p.kind === 'img' || p.kind === 'audio' || p.kind === 'video' || p.kind === 'pdf') {
+      const rec = { text: p.kind === 'img' ? 'Photo' : p.kind === 'video' ? 'Video' : p.kind === 'pdf' ? 'PDF document' : 'Voice note', kind: p.kind, mime: p.mime,
+        fileName: p.kind === 'pdf' ? safeFileName(p.name || 'document.pdf') : '', size: p.kind === 'pdf' ? Number(p.size) || 0 : 0,
         dur: p.dur || 0, mine: who === 'me', replyTo: p.replyTo || null, seen: !!m.seen, seenAt: m.seenAt || null, acked: true, ts: m.ts, url: null };
       try {
         const bytes = b64d(p.data);
@@ -1584,6 +1585,41 @@ function chatBubbleMedia(id, who, rec) {
       s.textContent = 'Video unavailable';
       d.appendChild(s);
     }
+  } else if (rec.kind === 'pdf') {
+    const card = document.createElement('div');
+    card.className = 'mediaDocument';
+    const icon = document.createElement('span');
+    icon.className = 'documentIcon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>';
+    const details = document.createElement('div');
+    details.className = 'documentDetails';
+    const title = document.createElement('div');
+    title.className = 'documentName';
+    title.textContent = rec.fileName || 'PDF document';
+    const size = document.createElement('div');
+    size.className = 'documentSize';
+    size.textContent = rec.size ? formatFileSize(rec.size) + ' · PDF' : 'PDF document';
+    details.append(title, size);
+    card.append(icon, details);
+    if (rec.url) {
+      const actions = document.createElement('div');
+      actions.className = 'documentActions';
+      const open = document.createElement('a');
+      open.href = rec.url;
+      open.target = '_blank';
+      open.rel = 'noopener';
+      open.textContent = 'Open';
+      const download = document.createElement('a');
+      download.href = rec.url;
+      download.download = rec.fileName || 'document.pdf';
+      download.textContent = 'Download';
+      actions.append(open, download);
+      card.appendChild(actions);
+    } else {
+      size.textContent = 'PDF unavailable';
+    }
+    d.appendChild(card);
   } else {
     d.appendChild(buildPlayer(rec));
   }
@@ -1712,12 +1748,13 @@ async function fileToJpeg(file, maxDim = 1280, q = 0.82) {
 async function sendMedia(kind, blob, meta = {}) {
   if (!S.unlocked) return false;
   const progress = meta.onProgress || (() => {});
-  const maxSize = kind === 'video' ? 20000000 : 2000000;
-  if (blob.size > maxSize) { progress('File too large'); toast(kind === 'video' ? 'Video too large (20 MB max)' : 'File too large (2 MB max)'); return false; }
+  const maxSize = kind === 'video' ? 20000000 : kind === 'pdf' ? 10000000 : 2000000;
+  if (blob.size > maxSize) { progress('File too large'); toast(kind === 'video' ? 'Video too large (20 MB max)' : kind === 'pdf' ? 'PDF too large (10 MB max)' : 'File too large (2 MB max)'); return false; }
   try {
     progress('Reading');
     const buf = await blob.arrayBuffer();
     const payload = { kind, mime: blob.type || meta.mime || 'application/octet-stream', data: b64eBytes(new Uint8Array(buf)) };
+    if (kind === 'pdf') { payload.name = safeFileName(meta.name || 'document.pdf'); payload.size = blob.size; }
     if (meta.dur) payload.dur = meta.dur;
     if (S.replyTo) payload.replyTo = { id: S.replyTo.id, t: S.replyTo.t, mine: S.replyTo.mine };
     progress('Encrypting');
@@ -1726,7 +1763,8 @@ async function sendMedia(kind, blob, meta = {}) {
     const id = (crypto.randomUUID ? crypto.randomUUID() : 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2));
     const url = URL.createObjectURL(blob);
     S.blobUrls.add(url);
-    const rec = { text: kind === 'img' ? 'Photo' : kind === 'video' ? 'Video' : 'Voice note', kind, mine: true,
+    const rec = { text: kind === 'img' ? 'Photo' : kind === 'video' ? 'Video' : kind === 'pdf' ? 'PDF document' : 'Voice note', kind, mine: true,
+      fileName: kind === 'pdf' ? payload.name : '', size: kind === 'pdf' ? blob.size : 0,
       replyTo: payload.replyTo || null, seen: false, acked: false, ts: Date.now(), url, dur: meta.dur || 0 };
     const queued = { iv, ct, kind, tries: 0 };
     S.msgIndex.set(id, rec);
@@ -1767,8 +1805,12 @@ function finishTransfer(text) {
 }
 $('transferDismiss').onclick = () => $('transferNotice').classList.add('hidden');
 function formatFileSize(n) { return n < 1_000_000 ? Math.max(1, Math.round(n / 1000)) + ' KB' : (n / 1_000_000).toFixed(1) + ' MB'; }
+function safeFileName(name) {
+  return String(name || 'document.pdf').replace(/[\\/\x00-\x1f\x7f]/g, '_').trim().slice(0, 180) || 'document.pdf';
+}
 function mediaType(file) {
   const name = (file.name || '').toLowerCase();
+  if ((file.type || '').toLowerCase() === 'application/pdf' || /\.pdf$/.test(name)) return 'pdf';
   if ((file.type || '').startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|hei[cf])$/.test(name)) return 'image';
   if ((file.type || '').startsWith('video/') || /\.(mp4|m4v|mov|webm|3gp)$/.test(name)) return 'video';
   return '';
@@ -1776,17 +1818,24 @@ function mediaType(file) {
 function renderMediaPreview() {
   const list = $('mediaPreviewList');
   list.replaceChildren();
-  $('previewSub').textContent = `${selectedMedia.length} item${selectedMedia.length === 1 ? '' : 's'} selected. Videos up to 20 MB; photos are compressed before sending.`;
+  $('previewSub').textContent = `${selectedMedia.length} item${selectedMedia.length === 1 ? '' : 's'} selected. PDFs up to 10 MB each; videos up to 20 MB; photos are compressed.`;
   $('previewSend').textContent = `Send ${selectedMedia.length} item${selectedMedia.length === 1 ? '' : 's'}`;
   $('previewSend').disabled = !selectedMedia.length;
   selectedMedia.forEach((item, index) => {
     const card = document.createElement('div');
     card.className = 'previewCard';
-    const media = document.createElement(item.type === 'video' ? 'video' : 'img');
-    media.className = 'previewThumb';
-    media.src = item.url;
-    if (item.type === 'video') { media.muted = true; media.playsInline = true; media.controls = true; }
-    else media.alt = item.file.name || 'Selected photo';
+    let media;
+    if (item.type === 'pdf') {
+      media = document.createElement('div');
+      media.className = 'previewThumb previewDocThumb';
+      media.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg><span>PDF</span>';
+    } else {
+      media = document.createElement(item.type === 'video' ? 'video' : 'img');
+      media.className = 'previewThumb';
+      media.src = item.url;
+      if (item.type === 'video') { media.muted = true; media.playsInline = true; media.controls = true; }
+      else media.alt = item.file.name || 'Selected photo';
+    }
     const meta = document.createElement('div'); meta.className = 'previewMeta';
     const name = document.createElement('div'); name.className = 'previewName'; name.textContent = item.file.name || (item.type === 'video' ? 'Video' : 'Photo');
     const size = document.createElement('div'); size.className = 'previewSize'; size.textContent = formatFileSize(item.file.size);
@@ -1829,6 +1878,13 @@ async function sendVideoFile(file, onProgress = () => {}) {
   const video = file.type ? file : new Blob([file], { type: mime });
   return sendMedia('video', video, { mime, onProgress });
 }
+async function sendPdfFile(file, onProgress = () => {}) {
+  if (!file) return false;
+  const name = (file.name || '').toLowerCase();
+  if ((file.type || '').toLowerCase() !== 'application/pdf' && !name.endsWith('.pdf')) { toast('Choose a PDF document'); return false; }
+  const pdf = (file.type || '').toLowerCase() === 'application/pdf' ? file : new Blob([file], { type: 'application/pdf' });
+  return sendMedia('pdf', pdf, { name: file.name, mime: 'application/pdf', onProgress });
+}
 async function processSelectedMedia(files) {
   const batch = Array.from(files || []);
   if (!batch.length) return;
@@ -1836,8 +1892,8 @@ async function processSelectedMedia(files) {
   for (let i = 0; i < batch.length; i++) {
     const file = batch[i], type = mediaType(file), name = file.name || (type === 'video' ? 'Video' : 'Photo');
     const progress = stage => showTransfer(`${stage} · ${i + 1} of ${batch.length} · ${name}`, Math.round(i / batch.length * 100));
-    progress(type === 'video' ? 'Preparing video' : 'Preparing photo');
-    const ok = type === 'video' ? await sendVideoFile(file, progress) : await sendPhotoFile(file, progress);
+    progress(type === 'video' ? 'Preparing video' : type === 'pdf' ? 'Preparing PDF' : 'Preparing photo');
+    const ok = type === 'video' ? await sendVideoFile(file, progress) : type === 'pdf' ? await sendPdfFile(file, progress) : await sendPhotoFile(file, progress);
     if (ok) added++;
     showTransfer(`Prepared ${i + 1} of ${batch.length} · ${name}`, Math.round((i + 1) / batch.length * 100));
   }

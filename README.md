@@ -113,4 +113,5 @@ Home Screen) on iOS 16.4+. Android works straight from the browser
 - **App icon badge + pop sound + vibrate** on new messages.
 - **Reconnecting indicator**, **accent picker** (amber/forest/oxblood in Developer settings), **shake-to-lock**, **tap any quote to jump to the original**.
 - **Photos** — gallery or camera, auto-compressed, E2E-encrypted, fullscreen viewer with save. Same wipe rules as text.
+- **PDF documents** — select multiple PDFs together; each is sent as a separate E2E-encrypted chat attachment (10 MB per PDF) with open and download actions.
 - **Voice notes** — one-tap record (120s max), custom player, E2E-encrypted, same wipe rules as text.
