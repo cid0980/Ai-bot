@@ -261,6 +261,7 @@ app.post('/api/fcm-register', (req, res) => {
   list.push({ subId: String(subId || ''), token: String(token), ts: Date.now() });
   fcmTokens[roomId] = list.slice(-20);
   saveFcm();
+  console.log(`[fcm] registered ${String(subId || '').slice(0, 6)}… in room ${String(roomId).slice(0, 8)}… (${fcmTokens[roomId].length} device(s))`);
   res.json({ ok: true });
 });
 
@@ -500,7 +501,7 @@ wss.on('connection', (ws, req) => {
       return;
     }
     if (m.type === 'ping') { if (typeof m.vis === 'boolean') ws._vis = m.vis; if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'pong' })); return; }
-    if (m.type === 'vis') { ws._vis = m.on === true; return; }
+    if (m.type === 'vis') { ws._vis = (m.on === true || m.vis === true); return; }
     // Room-wide Aisha switch. Broadcast the authoritative value to every device.
     if (m.type === 'aisha-setting' && typeof m.enabled === 'boolean') {
       r.aishaEnabled = m.enabled;
@@ -521,6 +522,7 @@ wss.on('connection', (ws, req) => {
     // Read receipt: client confirms it rendered these messages.
     // The sender(s) get told live so their ✓ can flip to Seen.
     if (m.type === 'seen' && Array.isArray(m.ids)) {
+      if (ws._vis === false) return;
       const confirmed = [];
       for (const msg of r.messages) {
         if (!m.ids.includes(msg.id)) continue;
