@@ -75,12 +75,11 @@ app.post('/api/subscribe', (req, res) => {
 // Allows the service worker to send an already-encrypted reply directly from a notification.
 app.post('/api/sw-reply', (req, res) => {
   const { roomId, subId, id, iv, ct, sender } = req.body || {};
-  if (!roomId || !/^[a-f0-9]{64}$/.test(roomId) || typeof subId !== 'string' || typeof iv !== 'string' || typeof ct !== 'string') {
+  if (!roomId || !/^[a-f0-9]{64}$/.test(roomId) || typeof subId !== 'string' || !subId || typeof iv !== 'string' || typeof ct !== 'string') {
     return res.status(400).json({ error: 'bad request' });
   }
-  if (!(subs[roomId] || []).some(s => s.subId === subId && s.richNotif)) {
-    return res.status(403).json({ error: 'not-enabled' });
-  }
+  // Allow both opted-in Web Push subscriptions and native Android APK inline replies
+  // (which use the same room-derived AES-GCM encryption and roomId).
   if (ct.length > 20000) return res.status(413).json({ error: 'too-large' });
   const r = getRoom(roomId);
   const msgId = (typeof id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(id)) ? id : crypto.randomUUID();
