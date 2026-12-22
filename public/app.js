@@ -805,6 +805,14 @@ async function unlock(secret) {
   try { sessionStorage.setItem('cb_secret', secret); } catch {} // refresh-safe, dies with tab
   if (S.autoConnectOn) lsSet('cb_auto_secret', secret); // keep the opt-in device key in sync with the active room
   S.key = key; S.roomId = roomId; S.unlocked = true;
+  // Direct native Android APK FCM sync (no IndexedDB / WebSocket timing race)
+  try {
+    if (window.ChatBoyAndroid && window.ChatBoyAndroid.syncFcmConfig) {
+      const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+      const keyB64 = btoa(String.fromCharCode(...raw));
+      window.ChatBoyAndroid.syncFcmConfig(roomId, S.subId || '', keyB64, S.name || '');
+    }
+  } catch {}
   $('sessCode').textContent = code;
   $('sessInfo').classList.remove('hidden');
   $('sheetWrap').classList.add('hidden');
