@@ -719,8 +719,14 @@ function connect() {
       flushFailed();
     }
     if (m.type === 'msg' && m.message) {
-      if (m.message.from === S.mySubId) return; // our own echo from another tab
       if (S.msgIndex.has(m.message.id)) return; // dup delivery → ignore
+      if (m.message.from === S.mySubId) {
+        // Notification reply or another tab from the same device: render on my side!
+        await renderMessage(m.message, 'me');
+        mergeCachedMessages(S.roomId, [m.message]);
+        if (S.stick) scrollDown();
+        return;
+      }
       await renderMessage(m.message, 'bot'); // sender's phone runs Aisha — receiver stays quiet (no doubles)
       mergeCachedMessages(S.roomId, [m.message]);
       pop(); buzz();
