@@ -74,13 +74,25 @@ self.addEventListener('push', event => {
       if (d && d.body) body = String(d.body).slice(0, 120);
       if (d && d.rich && d.iv && d.ct) {
         const cfg = await readCfg();
-        if (cfg && cfg.enabled && cfg.keyB64 && (!d.roomId || cfg.roomId === d.roomId)) {
-          const obj = await decryptMsg(cfg.keyB64, d.iv, d.ct);
-          if (obj && typeof obj.t === 'string' && obj.t.trim()) {
-            title = d.sender ? String(d.sender).slice(0, 40) : 'Chat Boy AI';
-            body = obj.t.trim().slice(0, 220);
-            showReply = true;
-            richMeta = { roomId: cfg.roomId, subId: cfg.subId, senderName: cfg.senderName || '' };
+        if (!cfg) {
+          body += ' [dbg: no cfg]';
+        } else if (!cfg.enabled || !cfg.keyB64) {
+          body += ' [dbg: no key]';
+        } else if (d.roomId && cfg.roomId !== d.roomId) {
+          body += ' [dbg: room mismatch]';
+        } else {
+          try {
+            const obj = await decryptMsg(cfg.keyB64, d.iv, d.ct);
+            if (obj && typeof obj.t === 'string' && obj.t.trim()) {
+              title = d.sender ? String(d.sender).slice(0, 40) : 'Chat Boy AI';
+              body = obj.t.trim().slice(0, 220);
+              showReply = true;
+              richMeta = { roomId: cfg.roomId, subId: cfg.subId, senderName: cfg.senderName || '' };
+            } else {
+              body += ' [dbg: empty text]';
+            }
+          } catch (err) {
+            body += ' [dbg: decrypt ' + (err && err.name ? err.name : 'err') + ']';
           }
         }
       }
