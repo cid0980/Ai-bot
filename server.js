@@ -92,11 +92,25 @@ app.post('/api/sw-reply', (req, res) => {
     }
     r.messages.push(msg);
   }
+  // When replying from a notification, mark the other person's earlier messages as seen
+  // (just like WhatsApp: replying proves you read them).
+  const newlySeen = [];
+  for (const prev of r.messages) {
+    if (prev.id === msgId || prev.from === safeSubId) continue;
+    prev.seenBy = Array.isArray(prev.seenBy) ? prev.seenBy : [];
+    if (!prev.seenBy.includes(safeSubId)) {
+      prev.seenBy.push(safeSubId);
+      newlySeen.push(prev.id);
+    }
+  }
   for (const c of r.clients) {
-    if (c.readyState === 1) c.send(JSON.stringify({ type: 'msg', message: msg }));
+    if (c.readyState === 1) {
+      if (newlySeen.length) c.send(JSON.stringify({ type: 'seen', ids: newlySeen, by: safeSubId }));
+      c.send(JSON.stringify({ type: 'msg', message: msg }));
+    }
   }
   const safeSender = (typeof sender === 'string' && /^[A-Za-z ]{1,24}$/.test(sender.trim())) ? sender.trim() : '';
-  notifyRoom(roomId, subId, false, safeSender, msg).catch(() => {});
+  notifyRoom(roomId, safeSubId, false, safeSender, msg).catch(() => {});
   res.json({ ok: true, id: msgId });
 });
 
