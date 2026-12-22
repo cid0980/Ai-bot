@@ -2292,8 +2292,8 @@ if (savedSecret) {
     const on = lsGet('cb_rich_notif', 'off') === 'on';
     const bOn = document.getElementById('richNotifOn');
     const bOff = document.getElementById('richNotifOff');
-    if (bOn) bOn.classList.toggle('active', on);
-    if (bOff) bOff.classList.toggle('active', !on);
+    if (bOn) bOn.classList.toggle('sel', on);
+    if (bOff) bOff.classList.toggle('sel', !on);
   }
   const bOn = document.getElementById('richNotifOn');
   const bOff = document.getElementById('richNotifOff');
