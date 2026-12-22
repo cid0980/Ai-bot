@@ -61,14 +61,43 @@ app.post('/api/subscribe', (req, res) => {
   const waKey = String((req.body && req.body.waKey) || '');
   const wa = (/^\d{10,15}$/.test(waPhone) && /^[A-Za-z0-9_-]{4,64}$/.test(waKey)) ? { phone: waPhone, key: waKey } : null; // optional whatsapp backup
   const em = (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String((req.body && req.body.em) || '').trim())) ? String(req.body.em).trim().slice(0, 80) : null; // optional email backup
+  const richNotif = req.body && req.body.richNotif === true;
   if (!roomId || !/^[a-f0-9]{64}$/.test(roomId) || !subId || !subscription?.endpoint) {
     return res.status(400).json({ error: 'bad request' });
   }
   subs[roomId] = (subs[roomId] || []).filter(s => s.subId !== subId);
-  subs[roomId].push({ subId, subscription, tgId, ntf, wa, em });
+  subs[roomId].push({ subId, subscription, tgId, ntf, wa, em, richNotif });
   saveSubs();
-  console.log(`[push] subscribed ${subId.slice(0, 6)}… to room ${roomId.slice(0, 8)}… (${subs[roomId].length} device(s))`);
-  res.json({ ok: true, subId, hasTg: !!tgId, hasNtf: !!ntf, hasWa: !!wa, hasEm: !!em });
+  console.log(`[push] subscribed ${subId.slice(0, 6)}… to room ${roomId.slice(0, 8)}… (${subs[roomId].length} device(s), rich=${richNotif})`);
+  res.json({ ok: true, subId, hasTg: !!tgId, hasNtf: !!ntf, hasWa: !!wa, hasEm: !!em, richNotif });
+});
+
+// Allows the service worker to send an already-encrypted reply directly from a notification.
+app.post('/api/sw-reply', (req, res) => {
+  const { roomId, subId, id, iv, ct, sender } = req.body || {};
+  if (!roomId || !/^[a-f0-9]{64}$/.test(roomId) || typeof subId !== 'string' || typeof iv !== 'string' || typeof ct !== 'string') {
+    return res.status(400).json({ error: 'bad request' });
+  }
+  if (!(subs[roomId] || []).some(s => s.subId === subId && s.richNotif)) {
+    return res.status(403).json({ error: 'not-enabled' });
+  }
+  if (ct.length > 20000) return res.status(413).json({ error: 'too-large' });
+  const r = getRoom(roomId);
+  const msgId = (typeof id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(id)) ? id : crypto.randomUUID();
+  const msg = { id: msgId, from: subId, iv, ct, ts: Date.now(), seenBy: [] };
+  if (!r.messages.some(x => x.id === msgId)) {
+    const storedChars = r.messages.reduce((n, x) => n + (x.ct || '').length, 0);
+    if (r.messages.length >= MAX_ROOM_MESSAGES || storedChars + ct.length > MAX_ROOM_CIPHER) {
+      return res.status(507).json({ error: 'room-full' });
+    }
+    r.messages.push(msg);
+  }
+  for (const c of r.clients) {
+    if (c.readyState === 1) c.send(JSON.stringify({ type: 'msg', message: msg }));
+  }
+  const safeSender = (typeof sender === 'string' && /^[A-Za-z ]{1,24}$/.test(sender.trim())) ? sender.trim() : '';
+  notifyRoom(roomId, subId, false, safeSender, msg).catch(() => {});
+  res.json({ ok: true, id: msgId });
 });
 
 app.post('/api/unsubscribe', (req, res) => {
@@ -440,7 +469,7 @@ wss.on('connection', (ws, req) => {
       }
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'acked', clientId: m.id, id }));
       const sender = (typeof m.sender === 'string' && /^[A-Za-z ]{1,24}$/.test(m.sender.trim())) ? m.sender.trim() : '';
-      notifyRoom(roomId, subId, false, sender).then(r => { if (ws.readyState === 1) { try { ws.send(JSON.stringify({ type: 'pushinfo', count: r.sent, online: r.online })); } catch {} } }).catch(() => {});
+      notifyRoom(roomId, subId, false, sender, msg).then(r => { if (ws.readyState === 1) { try { ws.send(JSON.stringify({ type: 'pushinfo', count: r.sent, online: r.online })); } catch {} } }).catch(() => {});
       telegramPing(roomId, subId).catch(() => {}); // backup channel — never blocks chat
       ntfyPing(roomId, subId).catch(() => {}); // second backup — never blocks chat
       waPing(roomId, subId).catch(() => {}); // third backup — never blocks chat

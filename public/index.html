@@ -403,6 +403,8 @@
       </div>
       <div class="settingsSection" id="notificationSettings">
         <div class="famTitle">Notifications</div>
+        <div class="famRow"><span>Show message &amp; reply in notification (this phone)</span><span class="famBtns"><button id="richNotifOn" type="button">On</button><button id="richNotifOff" type="button">Off</button></span></div>
+        <p class="settingNote">Off by default (generic fake notification). Turning this on stores the room key on this device so notifications can decrypt messages and reply inline.</p>
         <p class="settingNote">Optional backup alerts if web push is unavailable.</p>
         <div class="famRow"><span>Telegram</span><span class="famKey"><input id="tgId" inputmode="numeric" placeholder="chat id (optional)" autocomplete="off"/><button id="tgSave" type="button">Save</button></span></div>
         <div class="famRow"><span>ntfy</span><span class="famKey"><input id="ntf" placeholder="topic (optional)" autocomplete="off" autocapitalize="off" spellcheck="false"/><button id="ntfSave" type="button">Save</button></span></div>

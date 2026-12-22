@@ -877,7 +877,7 @@ async function repushSub() {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
     if (!sub) { ensurePush().catch(() => {}); return; } // nothing to re-post — run full setup instead (heals unlock-time failures on every reconnect)
-    await fetch('/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomId: S.roomId, subId: S.mySubId, subscription: sub, tgId: lsGet('tgId', '') || undefined, ntf: lsGet('ntf', '') || undefined, waPhone: lsGet('waPhone', '') || undefined, waKey: lsGet('waKey', '') || undefined, em: lsGet('em', '') || undefined }) });
+    await fetch('/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomId: S.roomId, subId: S.mySubId, subscription: sub, tgId: lsGet('tgId', '') || undefined, ntf: lsGet('ntf', '') || undefined, waPhone: lsGet('waPhone', '') || undefined, waKey: lsGet('waKey', '') || undefined, em: lsGet('em', '') || undefined, richNotif: lsGet('cb_rich_notif', 'off') === 'on' }) });
   } catch {}
 }
 
@@ -908,7 +908,7 @@ async function ensurePush() {
     try { localStorage.setItem('cb_vapid', key); } catch {}
     const echo = await (await fetch('/api/subscribe', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId: S.roomId, subId: S.mySubId, subscription: sub, tgId: lsGet('tgId', '') || undefined, ntf: lsGet('ntf', '') || undefined, waPhone: lsGet('waPhone', '') || undefined, waKey: lsGet('waKey', '') || undefined, em: lsGet('em', '') || undefined }),
+      body: JSON.stringify({ roomId: S.roomId, subId: S.mySubId, subscription: sub, tgId: lsGet('tgId', '') || undefined, ntf: lsGet('ntf', '') || undefined, waPhone: lsGet('waPhone', '') || undefined, waKey: lsGet('waKey', '') || undefined, em: lsGet('em', '') || undefined, richNotif: lsGet('cb_rich_notif', 'off') === 'on' }),
     })).json();
     S.subEcho = echo; S.subFailed = false; S.lastSubOk = Date.now();
     try { renderAlerts(); } catch {}
@@ -2247,3 +2247,72 @@ if (savedSecret) {
       if (S.autoConnectOn) { lsDel('cb_auto_secret'); lsDel('cb_auto_connect'); S.autoConnectOn = false; }
     });
 }
+
+// ── Opt-in rich notifications (real message preview + inline reply) ──
+// Default is OFF (generic fake notification). When turned ON, the room key is
+// stored in IndexedDB on this device only so sw.js can decrypt and reply inline.
+(function setupRichNotif() {
+  const NOTIF_DB = 'cb_notif_cfg';
+  const NOTIF_STORE = 'cfg';
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(NOTIF_DB, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(NOTIF_STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function writeCfg(val) {
+    try {
+      const db = await openDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(NOTIF_STORE, 'readwrite');
+        const store = tx.objectStore(NOTIF_STORE);
+        if (val) store.put(val, 'main'); else store.delete('main');
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
+  }
+  async function syncCfg(on) {
+    if (!on) { await writeCfg(null); return; }
+    if (!S.key || !S.roomId) return;
+    try {
+      const raw = await crypto.subtle.exportKey('raw', S.key);
+      await writeCfg({
+        enabled: true,
+        roomId: S.roomId,
+        subId: S.mySubId || '',
+        keyB64: b64e(raw),
+        senderName: (typeof S.myRole === 'string' ? S.myRole : '') || '',
+      });
+    } catch {}
+  }
+  function paint() {
+    const on = lsGet('cb_rich_notif', 'off') === 'on';
+    const bOn = document.getElementById('richNotifOn');
+    const bOff = document.getElementById('richNotifOff');
+    if (bOn) bOn.classList.toggle('active', on);
+    if (bOff) bOff.classList.toggle('active', !on);
+  }
+  const bOn = document.getElementById('richNotifOn');
+  const bOff = document.getElementById('richNotifOff');
+  if (bOn) bOn.addEventListener('click', async () => {
+    lsSet('cb_rich_notif', 'on');
+    await syncCfg(true);
+    paint();
+    try { await repushSub(); } catch {}
+    try { toast('Notification preview & reply ON'); } catch {}
+  });
+  if (bOff) bOff.addEventListener('click', async () => {
+    lsSet('cb_rich_notif', 'off');
+    await syncCfg(false);
+    paint();
+    try { await repushSub(); } catch {}
+    try { toast('Fake notifications ON (default)'); } catch {}
+  });
+  paint();
+  if (lsGet('cb_rich_notif', 'off') === 'on') {
+    setTimeout(() => { syncCfg(true); }, 1500);
+  }
+})();
