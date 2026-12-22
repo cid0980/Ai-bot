@@ -810,7 +810,7 @@ async function unlock(secret) {
     if (window.ChatBoyAndroid && window.ChatBoyAndroid.syncFcmConfig) {
       const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
       const keyB64 = btoa(String.fromCharCode(...raw));
-      window.ChatBoyAndroid.syncFcmConfig(roomId, S.subId || '', keyB64, S.name || '');
+      window.ChatBoyAndroid.syncFcmConfig(roomId, S.mySubId || '', keyB64, S.name || '');
     }
   } catch {}
   $('sessCode').textContent = code;
