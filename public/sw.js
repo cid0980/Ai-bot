@@ -6,6 +6,9 @@
 const NOTIF_DB = 'cb_notif_cfg';
 const NOTIF_STORE = 'cfg';
 
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', event => event.waitUntil(clients.claim()));
+
 function openCfgDb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(NOTIF_DB, 1);

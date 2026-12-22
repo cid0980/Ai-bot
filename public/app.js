@@ -227,7 +227,7 @@ async function deriveAll(secret) {
   const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveKey']);
   const key = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt: enc.encode('chatboy.ai/v1'), iterations: 210000, hash: 'SHA-256' },
-    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+    base, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']
   );
   const roomId = hex(await crypto.subtle.digest('SHA-256', enc.encode('room:' + secret)));
   const fpRaw = hex(await crypto.subtle.digest('SHA-256', enc.encode('fp:' + secret)));
