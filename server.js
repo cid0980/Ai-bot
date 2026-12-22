@@ -213,6 +213,96 @@ function broadcastPresence(roomId) {
   for (const c of r.clients) if (c.readyState === 1) c.send(payload);
 }
 
+// ── FCM HTTP v1 (native Android APK closed-app push, zero extra deps) ──
+const FCM_FILE = path.join(__dirname, 'fcm.json');
+let fcmTokens = {};
+try { fcmTokens = JSON.parse(fs.readFileSync(FCM_FILE, 'utf8')); } catch {}
+function saveFcm() { try { fs.writeFileSync(FCM_FILE, JSON.stringify(fcmTokens)); } catch {} }
+
+let _fcmSa = null;
+try {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+    _fcmSa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+  }
+} catch (e) { console.warn('[fcm] invalid FIREBASE_SERVICE_ACCOUNT:', e.message); }
+
+let _fcmAccess = { token: '', exp: 0 };
+function b64url(s) { return Buffer.from(s).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+async function getFcmAccessToken() {
+  if (!_fcmSa) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (_fcmAccess.token && _fcmAccess.exp > now + 60) return _fcmAccess.token;
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64url(JSON.stringify({
+    iss: _fcmSa.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: _fcmSa.token_uri || 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600
+  }));
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(header + '.' + claim);
+  const sig = signer.sign(_fcmSa.private_key, 'base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const resp = await fetch(_fcmSa.token_uri || 'https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${header}.${claim}.${sig}` })
+  });
+  const data = await resp.json();
+  if (!data.access_token) throw new Error('FCM OAuth failed: ' + JSON.stringify(data));
+  _fcmAccess = { token: data.access_token, exp: now + (data.expires_in || 3600) };
+  return _fcmAccess.token;
+}
+
+app.post('/api/fcm-register', (req, res) => {
+  const { roomId, subId, token } = req.body || {};
+  if (!roomId || !token) return res.status(400).json({ error: 'missing fields' });
+  const list = (fcmTokens[roomId] = fcmTokens[roomId] || []).filter(x => x.token !== token && (!subId || x.subId !== subId));
+  list.push({ subId: String(subId || ''), token: String(token), ts: Date.now() });
+  fcmTokens[roomId] = list.slice(-20);
+  saveFcm();
+  res.json({ ok: true });
+});
+
+async function sendFcmToRoom(roomId, exceptSubId, force, sender, previewMsg, othersOnline) {
+  if (!_fcmSa) return 0;
+  const list = fcmTokens[roomId] || [];
+  if (!list.length) return 0;
+  const canEnc = previewMsg && !previewMsg.kind && previewMsg.iv && previewMsg.ct && previewMsg.ct.length <= 3000;
+  if (!canEnc) return 0;
+  let accessToken;
+  try { accessToken = await getFcmAccessToken(); } catch (e) { console.warn('[fcm] auth err:', e.message); return 0; }
+  const url = `https://fcm.googleapis.com/v1/projects/${_fcmSa.project_id}/messages:send`;
+  let sent = 0;
+  for (const entry of list) {
+    if (entry.subId && entry.subId === exceptSubId) continue;
+    if (!force && entry.subId && othersOnline.has(entry.subId)) continue;
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: {
+            token: entry.token,
+            android: { priority: 'HIGH' },
+            data: { sender: String(sender || ''), iv: String(previewMsg.iv), ct: String(previewMsg.ct), roomId: String(roomId) }
+          }
+        })
+      });
+      if (r.ok) { sent++; console.log(`[fcm] sent to ${entry.subId.slice(0, 6)}…`); }
+      else {
+        const body = await r.text();
+        console.warn(`[fcm] FAILED status=${r.status} ${body.slice(0, 120)}`);
+        if (r.status === 404 || body.includes('UNREGISTERED')) {
+          fcmTokens[roomId] = fcmTokens[roomId].filter(x => x.token !== entry.token);
+          saveFcm();
+        }
+      }
+    } catch (e) { console.warn('[fcm] fetch err:', e.message); }
+  }
+  return sent;
+}
+
 // Default: sender label only (Daddy/Mommy/Aisha) — never content (E2E).
 // If a device explicitly opted into richNotif, send ciphertext so its service worker
 // can decrypt locally and offer inline reply (server still never sees plaintext).
@@ -222,7 +312,10 @@ async function notifyRoom(roomId, exceptSubId, force = false, sender = '', previ
   const othersOnline = new Set();
   if (room) for (const c of room.clients) { if (c.readyState === 1 && c._subId && c._subId !== exceptSubId && c._vis === true) othersOnline.add(c._subId); } // LOOKING only — backgrounded still gets pushed
   const online = othersOnline.size > 0;
-  if (!list.length) { console.log(`[push] room ${roomId.slice(0, 8)}… has no subscriptions, skipped`); return { sent: 0, online }; }
+  let sent = 0;
+  // Fire FCM pushes for native Android APK devices (works even when app is fully closed)
+  sendFcmToRoom(roomId, exceptSubId, force, sender, previewMsg, othersOnline).catch(() => {});
+  if (!list.length) { console.log(`[push] room ${roomId.slice(0, 8)}… has no web subscriptions`); return { sent: 0, online }; }
   const baseObj = { title: 'Chat Boy AI', body: sender ? sender + ' sent a message' : 'You have a new notification' };
   const basePayload = JSON.stringify(baseObj);
   const canRich = previewMsg && !previewMsg.kind && previewMsg.iv && previewMsg.ct && previewMsg.ct.length <= 3000;
