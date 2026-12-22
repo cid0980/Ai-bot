@@ -214,23 +214,31 @@ function broadcastPresence(roomId) {
   for (const c of r.clients) if (c.readyState === 1) c.send(payload);
 }
 
-// Sender label only (Daddy/Mommy/Aisha) — never content (E2E).
-async function notifyRoom(roomId, exceptSubId, force = false, sender = '') {
+// Default: sender label only (Daddy/Mommy/Aisha) — never content (E2E).
+// If a device explicitly opted into richNotif, send ciphertext so its service worker
+// can decrypt locally and offer inline reply (server still never sees plaintext).
+async function notifyRoom(roomId, exceptSubId, force = false, sender = '', previewMsg = null) {
   const list = subs[roomId] || [];
   const room = rooms.get(roomId);
   const othersOnline = new Set();
   if (room) for (const c of room.clients) { if (c.readyState === 1 && c._subId && c._subId !== exceptSubId && c._vis === true) othersOnline.add(c._subId); } // LOOKING only — backgrounded still gets pushed
   const online = othersOnline.size > 0;
   if (!list.length) { console.log(`[push] room ${roomId.slice(0, 8)}… has no subscriptions, skipped`); return { sent: 0, online }; }
-  const payload = JSON.stringify({ title: 'Chat Boy AI', body: sender ? sender + ' sent a message' : 'You have a new notification' });
+  const baseObj = { title: 'Chat Boy AI', body: sender ? sender + ' sent a message' : 'You have a new notification' };
+  const basePayload = JSON.stringify(baseObj);
+  const canRich = previewMsg && !previewMsg.kind && previewMsg.iv && previewMsg.ct && previewMsg.ct.length <= 3000;
   let sent = 0;
   for (const s of list) {
     if (s.subId === exceptSubId) continue;
     if (!force && othersOnline.has(s.subId)) continue; // already looking at the chat
+    const isRich = !!(s.richNotif && canRich);
+    const payload = isRich
+      ? JSON.stringify({ ...baseObj, rich: true, sender: sender || '', roomId, subId: s.subId, msgId: previewMsg.id, iv: previewMsg.iv, ct: previewMsg.ct })
+      : basePayload;
     try {
       await webpush.sendNotification(s.subscription, payload, { urgency: 'high' }); // high-priority FCM: wakes dozing/Oppo phones instead of batching on open
       sent++;
-      console.log(`[push] sent to ${s.subId.slice(0, 6)}… in room ${roomId.slice(0, 8)}…`);
+      console.log(`[push] sent to ${s.subId.slice(0, 6)}… in room ${roomId.slice(0, 8)}… (rich=${isRich})`);
     } catch (e) {
       console.warn(`[push] FAILED to ${s.subId.slice(0, 6)}… status=${e.statusCode} ${e.body || e.message || ''}`);
       // 403 = keys rotated or revoked, 404/410 = subscription dead. All three
