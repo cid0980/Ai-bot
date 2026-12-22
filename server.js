@@ -319,7 +319,6 @@ async function notifyRoom(roomId, exceptSubId, force = false, sender = '', previ
   const baseObj = { title: 'Chat Boy AI', body: sender ? sender + ' sent a message' : 'You have a new notification' };
   const basePayload = JSON.stringify(baseObj);
   const canRich = previewMsg && !previewMsg.kind && previewMsg.iv && previewMsg.ct && previewMsg.ct.length <= 3000;
-  let sent = 0;
   for (const s of list) {
     if (s.subId === exceptSubId) continue;
     if (!force && othersOnline.has(s.subId)) continue; // already looking at the chat
